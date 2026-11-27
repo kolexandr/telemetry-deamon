@@ -24,7 +24,7 @@ char *find_action_tuya(char *data){
 
     if (json == NULL){
         log_error_m("The object is not json | Action tuya");
-        return -1;
+        return NULL;
     }
 
     cJSON *action = cJSON_GetObjectItemCaseSensitive(json, "actionCode");
@@ -33,7 +33,7 @@ char *find_action_tuya(char *data){
     if ((response = get_string_from_json(action)) == NULL){
         log_error_m("Failed to parse string from json");
         cJSON_Delete(json);
-        return 1;
+        return NULL;
     }
 
 
@@ -74,7 +74,7 @@ char *convert_tuya_json_to_text(char *data){
     if ((response = get_string_from_json(text)) == NULL){
         log_error_m("Failed to parse string from json");
         cJSON_Delete(json);
-        return 1;
+        return NULL;
     }
 
     cJSON_Delete(json);

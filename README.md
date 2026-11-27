@@ -39,13 +39,7 @@ If you already cloned it without submodules:
 git submodule update --init --recursive
 ```
 
-Build using the provided [Makefile](./Makefile):
-
-```sh
-make
-```
-
-Or run CMake directly:
+Run with the cmake:
 
 ```sh
 cmake -S . -B build -DCMAKE_POLICY_VERSION_MINIMUM=3.5
@@ -54,7 +48,7 @@ cmake --build build --verbose
 
 The executable is generated as `./monitor` in the repository root. Intermediate build files and SDK libraries are placed under `build/`. The policy option keeps the older SDK CMake configuration compatible with newer CMake versions.
 
-To remove the build directory, run `make clean`. This does not remove the root-level executable.
+To remove the executable, run `cmake --target build`. This does not remove the root-level executable.
 
 ## Usage
 

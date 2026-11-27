@@ -34,12 +34,12 @@ static int action_save_text(tuyalink_message_t *msg){
     text = convert_tuya_json_to_text(msg->data_string);
     if (text == NULL){
         TY_LOGI("Failed to display action text");
-        return;
+        return 1;
     }
     FILE *file = fopen("/tmp/tuya_action.log", "a");
     if (file == NULL){
         free_tuya_response_json(text);
-        return;
+        return 1;
     }
     if (write_to_file(file, text) != 0){
         fclose(file);
