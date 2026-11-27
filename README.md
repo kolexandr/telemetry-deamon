@@ -16,7 +16,6 @@ A Linux system monitoring application written in C. It collects system metrics a
 - A C17 compiler, CMake 3.5 or newer, Make, Git, and pkg-config.
 - cJSON development headers and library.
 - Tuya product ID, device ID, and device secret.
-- Network access to the configured MQTT endpoint, `m1.tuyacn.com:8883`.
 
 On Debian or Ubuntu, install the build dependencies with:
 
