@@ -2,15 +2,13 @@
 #define TUYA_CLIENT_H
 
 #include "tuyalink_core.h"
-#include "config.h"
-
-int logging_tuya(struct arguments *config);
 
 void wait_tuya(tuya_mqtt_context_t *client, unsigned int seconds);
 
-int send_data_tuya(tuya_mqtt_context_t *client, char *payload, struct arguments *arguments);
+// tuya_mqtt_context_t *establish_connection(struct credentials_tuya *credentials, struct ubus_context *ctx);
 
-tuya_mqtt_context_t *establish_connection(struct arguments *arguments);
+tuya_mqtt_context_t *establish_connection(struct ubus_context *ctx);
+
 
 void disconnect_tuya(tuya_mqtt_context_t *client);
 

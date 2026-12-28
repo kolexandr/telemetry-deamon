@@ -1,69 +1,86 @@
 #include <stdio.h>
-#include <unistd.h>
-#include "tuyalink_core.h"
+#include <libubus.h>
+#include <stdlib.h>
+#include <tuyalink_core.h>
 
-#include "metrics.h"
-#include "payload.h"
-#include "tuya_client.h"
-#include "config.h"
-#include "log_utils.h"
 #include "signal_utils.h"
-#include "daemon.h"
+#include "log_utils.h"
+#include "esp_ubus_utils.h"
+#include "tuya_client.h"
 
-int main(int argc, char **argv){
-    struct arguments arguments = {0};
-    tuya_mqtt_context_t *client;
-    struct metrics metrics = {0};
-    char *payload;
+int main(){
+	tuya_mqtt_context_t *tuya_ctx = NULL; 
+	struct ubus_context *ubus_ctx = NULL;
+	// struct uci_context *uci_ctx = NULL;
+	// struct credentials_tuya *credentials = NULL;
+	int result = EXIT_SUCCESS;
+	
+	if (configure_signals() != 0){
+		log_critical_m("Failed to configure signals");
+		result = EXIT_FAILURE;
+		goto cleanup;
+	}
+	log_debug_m("Signals were configured");
 
-    configure_log();
-    configure_signals();
-    config_parse(argc, argv, &arguments);
-
-
-    if (arguments.daemon == 1){
-        daemonize(&arguments);
-    }
-
-    client = establish_connection(&arguments);
-
-    if (client == NULL){
-        log_critical_m("Unable to connect to Tuya iot cloud");
-        return 1;
-    }
+	configure_log();
+	log_debug_m("Logging was configured");
 
 
-    log_info_m("Successfully connected to Tuya server");
+	ubus_ctx = configure_ubus();
+	if (ubus_ctx == NULL){
+		log_critical_m("Failed to connect ubus");
+		result = EXIT_FAILURE;
+		goto cleanup;
+	}
+	log_debug_m("Ubus context was configured");
 
-    while(!is_interrupted()){
-        
-        if (collect_metrics(&metrics) != 0){
-            log_error_m("Unable to collect metrics");
-            free_metrics(&metrics);
-            wait_tuya(client, 15);
-            continue;
-        }
+	// uci_ctx = uci_alloc_context();
+	// if (uci_ctx == NULL){
+	// 	log_critical_m("Failed to allocate UCI context");
+	// 	result = EXIT_FAILURE;
+	// 	goto cleanup;
+	// }
+	// log_debug_m("Uci context was configured");
 
-        payload = metrics_to_payload(&metrics);
+	// credentials = configure_credentials(uci_ctx);
+	// if (credentials == NULL){
+	// 	log_critical_m("Failed to configure credentials from /etc/config");
+	// 	result = EXIT_FAILURE;
+	// 	goto cleanup;
+	// }
+	// log_info_m("Credentials for tuya were collected");
 
-        if (payload != NULL){
-            log_debug_m(payload);
-            send_data_tuya(client, payload, &arguments);
-        } else {
-            log_error_m("Failed to generate payload");
-        }
-        
-        free_payload(payload);
-        free_metrics(&metrics);
+	tuya_ctx = establish_connection(ubus_ctx);
+	if (tuya_ctx == NULL){
+		log_critical_m("Failed to establish connection with Tuya");
+		result = EXIT_FAILURE;
+		goto cleanup;
+	}
+	log_info_m("Connection with Tuya was established");
 
-        wait_tuya(client, 15);
-    }
+	while (!is_interrupted()){
+		// just expose wait for tuya action message
 
-    log_info_m("The system shut down, safe exit");
-    disconnect_tuya(client);
-    log_info_m("Connection with Tuya server has ended");
+		wait_tuya(tuya_ctx, 15);
+	}
 
-    close_log();
-    return 0;
+	log_info_m("Safe shutdown, releasing memory and services");
+
+cleanup:
+
+	if (tuya_ctx){
+		disconnect_tuya(tuya_ctx);
+	}
+	
+	if (ubus_ctx){
+		ubus_free(ubus_ctx);
+	}
+	
+	// if (uci_ctx){
+	// 	uci_free_context(uci_ctx);
+	// }
+
+	close_log();
+
+	return result;
 }
-

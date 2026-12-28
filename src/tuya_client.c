@@ -1,5 +1,7 @@
 #include <stdio.h>
 #include <time.h>
+#include <inttypes.h>
+#include <libubus.h>
 #include "tuyalink_core.h"
 #include "tuya_error_code.h"
 #include "tuya_log.h"
@@ -7,13 +9,18 @@
 #include "log.h"
 
 #include "tuya_client.h"
-#include "config.h"
 #include "signal_utils.h"
 #include "payload.h"
 #include "log_utils.h"
-
+#include "esp_ubus_utils.h"
+#include "tuya_actions.h"
 
 #include <syslog.h>
+
+
+// remove it
+char *DeviceID = "262fc26e16c62ad133o6zk";
+char *DeviceSecret = "xZLvICp28VCANxME";
 
 enum {
     SDK_TRACE = LOG_TRACE,
@@ -28,30 +35,33 @@ enum {
 #undef LOG_INFO
 
 tuya_mqtt_context_t client_instance;
+struct ubus_context *ubus_ctx = NULL; 
 
-static int action_save_text(tuyalink_message_t *msg){
-    char *text;
-    text = convert_tuya_json_to_text(msg->data_string);
-    if (text == NULL){
-        TY_LOGI("Failed to display action text");
-        return;
+void wait_tuya(tuya_mqtt_context_t *client, unsigned int seconds){
+    struct timespec start, now;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+
+    while (!is_interrupted()){
+        tuya_mqtt_loop(client);
+
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        double elapsed = (now.tv_sec - start.tv_sec) + (now.tv_nsec - start.tv_nsec) / 1e9;
+
+        if (elapsed >= seconds){
+            break;
+        }
+
+        struct timespec pause = {.tv_nsec = 100000000};
+        nanosleep(&pause, NULL);
     }
-    FILE *file = fopen("/tmp/tuya_action.log", "a");
-    if (file == NULL){
-        free_tuya_response_json(text);
-        return;
-    }
-    if (write_to_file(file, text) != 0){
-        fclose(file);
-        free_tuya_response_json(text);
+}
+
+int handle_send_tuya(struct tuya_mqtt_context *ctx, const char *response){
+    if (!ctx || !response){
         return 1;
     }
 
-    TY_LOGI("The message was succesfully saved in /tmp/tuya_action.log");
-    fclose(file);
-    free_tuya_response_json(text);
-    printf("\r\n");
-    return 0;
+    return tuyalink_thing_property_report(ctx, DeviceID, response);
 }
 
 static void tuya_syslog_callback_custom(log_Event *event){
@@ -86,15 +96,8 @@ static void tuya_syslog_callback_custom(log_Event *event){
     syslog(priority, "%s:%d: %s", event->file, event->line, message);
 }
 
-int logging_tuya(struct arguments *config){
-    if (config->daemon != 1){
-        log_set_quiet(false);
-        log_set_level(SDK_DEBUG);
-        return 0;
-    }
-
+int logging_tuya(void){
     if (log_add_callback(tuya_syslog_callback_custom, NULL, LOG_DEBUG) != 0){
-        log_error_m("Failed to make logging for Tuya");
         return 1;
     }
 
@@ -102,23 +105,50 @@ int logging_tuya(struct arguments *config){
     return 0;
 }
 
-void wait_tuya(tuya_mqtt_context_t *client, unsigned int seconds){
-    struct timespec start, now;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-
-    while (!is_interrupted()){
-        tuya_mqtt_loop(client);
-
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        double elapsed = (now.tv_sec - start.tv_sec) + (now.tv_nsec - start.tv_nsec) / 1e9;
-
-        if (elapsed >= seconds){
-            break;
-        }
-
-        struct timespec pause = {.tv_nsec = 100000000};
-        nanosleep(&pause, NULL);
+static int handle_action_execute_tuya(tuya_mqtt_context_t *ctx, const tuyalink_message_t *msg){
+    if (!ctx){
+        log_error_m("Empty context is passed to handle_action_execute_tuya");
+        return -1;
     }
+    
+    char *action_code = NULL;
+    int response = 1;
+
+    if ((find_action_tuya(msg->data_string, &action_code)) != 0){
+        log_error_m("Failed to indentify action code");
+        goto cleanup_action;
+    }
+
+
+    if (strcmp(action_code, "on") == 0){
+        if (action_esp_led(ctx, ubus_ctx, msg->data_string, "on") != 0){
+            log_error_m("Failed to make action led on");
+            goto cleanup_action;
+        }
+        log_info_m("Led on action was performed successfully");
+        response = 0;
+        goto cleanup_action;
+    } else if (strcmp(action_code, "off") == 0){
+        if (action_esp_led(ctx, ubus_ctx, msg->data_string, "off") !=0){
+            log_error_m("Failed to make action led off");
+            goto cleanup_action;
+        }
+        log_info_m("Led off action was performed successfully");
+        response = 0;
+        goto cleanup_action;
+    } else if (strcmp(action_code, "get") == 0){
+        if (action_esp_sensor(ctx, ubus_ctx, msg->data_string, "get") !=0){
+            log_error_m("Failed to make action sensor get");
+            goto cleanup_action;
+        }
+        log_info_m("Sensor get action was performed successfully");
+        response = 0;
+        goto cleanup_action;
+    }
+
+cleanup_action:
+    free(action_code);
+    return response;
 }
 
 static void on_connect(){
@@ -132,38 +162,41 @@ static void on_disconnect(){
 static void on_messages(tuya_mqtt_context_t *context, void *user_data, const tuyalink_message_t *msg){
     (void) context;
     (void) user_data;
-    if (msg == NULL || msg->type != THING_TYPE_ACTION_EXECUTE || msg->data_string == NULL){
+    
+    if (msg == NULL){
         return;
     }
 
-    char *action_code;
+    switch (msg->type){
+        case THING_TYPE_ACTION_EXECUTE:
+            if (handle_action_execute_tuya(context, msg) != 0){
+                log_error_m("Failed to handle action Tuya");
+            } else {
+                log_info_m("Successfully handled action from Tuya");
+            }
+            break;
+        default:
+            break;
+    }
+} 
 
-    if ((action_code = find_action_tuya(msg->data_string)) == NULL){
-        log_error_m("Failed to indentify action code");
-        return;
+
+// tuya_mqtt_context_t *establish_connection(struct credentials_tuya *credentials, struct ubus_context *ctx){
+
+
+tuya_mqtt_context_t *establish_connection(struct ubus_context *ubus_context){
+    if (logging_tuya() != 0){
+        log_error_m("Failed to configure logging for Tuya SDK");
+        return NULL;
     }
 
-    if (strcmp(action_code, "save_text") == 0){
-        if (action_save_text(msg) != 0){
-            log_error_m("Failed to perform save_text action");
-            goto cleanup_on_messages;
-        }
+    if (!ubus_context){
+        log_error_m("NULL UBUS context was passed to establist connection");
+        return NULL;
     }
 
-cleanup_on_messages:
-    free_action_tuya(action_code);
-}
+    ubus_ctx = ubus_context;
 
-int send_data_tuya(tuya_mqtt_context_t *client, char *payload, struct arguments *arguments){
-    if (client == NULL || payload == NULL){
-        return -1;
-    }
-    return tuyalink_thing_property_report(client, arguments->i , payload);
-}
-
-
-
-tuya_mqtt_context_t *establish_connection(struct arguments *arguments){
     int ret = OPRT_OK;
     tuya_mqtt_context_t *client = &client_instance;
 
@@ -172,8 +205,12 @@ tuya_mqtt_context_t *establish_connection(struct arguments *arguments){
         .port = 8883,
         .cacert = tuya_cacert_pem,
         .cacert_len = sizeof(tuya_cacert_pem),
-        .device_id = arguments->i,
-        .device_secret = arguments->s,
+        // dev remove
+        .device_id = DeviceID,
+        .device_secret = DeviceSecret,
+        // change to credentials
+        // .device_id = credentials->DeviceID,
+        // .device_secret = credentials->DeviceSecret,
         .keepalive = 100,
         .timeout_ms = 2000,
         .on_connected = on_connect,

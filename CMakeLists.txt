@@ -18,19 +18,21 @@ add_compile_options(
     -Wextra
 )
 
+
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(CJSON REQUIRED IMPORTED_TARGET libcjson)
+pkg_check_modules(JSONC REQUIRED IMPORTED_TARGET json-c)
+
+find_path(UBUS_INCLUDE_DIRS libubus.h PATHS /usr/local/include)
+find_library(UBUS_LIBRARIES ubus PATHS /usr/local/lib)
+
+find_path(UBOX_INCLUDE_DIRS libubox/ustream.h PATHS /usr/local/include)
+find_library(UBOX_LIBRARIES ubox PATHS /usr/local/lib)
 
 add_executable(tuyad
     src/main.c
-    src/daemon.c
-    src/config.c
+    src/esp_ubus_utils.c
+    src/tuya_actions.c
     src/payload.c
-    src/cpu_usage.c
-    src/ram_memory.c
-    src/metrics.c
-    src/network_interface.c
-    src/system_time.c
     src/tuya_client.c
     src/log_utils.c
     src/signal_utils.c
@@ -46,16 +48,19 @@ target_include_directories(tuyad PRIVATE
     "${TUYA_SDK_DIR}/utils"
     "${TUYA_SDK_DIR}/include"
     "${TUYA_SDK_DIR}/interface"
+    ${UBUS_INCLUDE_DIRS}
+    ${UBOX_INCLUDE_DIRS}
 )
 
 include("${TUYA_SDK_DIR}/tuyaFilePaths.cmake")
 
 target_link_libraries(tuyad PRIVATE
-    PkgConfig::CJSON
+    PkgConfig::JSONC
+    ${UBUS_LIBRARIES}
+    ${UBOX_LIBRARIES}
     link_core
     middleware_implementation
     platform_port
     utils_modules
     cjson
-    m
 )
